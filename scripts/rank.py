@@ -25,6 +25,7 @@ QUERIES = {
     "goals": [
         "أجمل الأهداف تعليق عصام الشوالي",
         "أهداف تعليق حفيظ دراجي",
+        "أهداف مجنونة تعليق رؤوف خليف",
         "أجمل الأهداف بتعليق عربي جنون المعلقين",
         "best football goals",
     ],
@@ -46,7 +47,9 @@ ARABIC_COMMENTARY = re.compile(r"تعليق|المعلق|معلق|بصوت|" + "
 FOOTBALL_GOALS = re.compile(r"هدف|أهداف|اهداف|جول|goal|golazo|\bgol\b|\bbut\b", re.I)
 FOOTBALL_SKILLS = re.compile(r"مهار|مراوغ|skill|dribbl|trick|نيمار|ميسي|رونالدو|يامال|messi|neymar|ronaldo|yamal", re.I)
 EXCLUDE = re.compile(r"fifa\s?\d|efootball|pes\s?20|\bfc\s?2[4-9]\b|gameplay|roblox|minecraft|tutorial|"
-                     r"how to|تعلم|شرح|بيس|فيفا|بلايستيشن", re.I)
+                     r"how to|تعلم|شرح|بيس|فيفا|بلايستيشن|worst|fail|funny|kids|children|reaction|training|"
+                     r"goalkeeper|saves|freestyle|table tennis|ping pong|basketball|handball|futsal game|"
+                     r"اسوأ|أسوأ|مضحك|أطفال|تمارين|حارس|تصديات", re.I)
 
 
 def call(endpoint, **params):
@@ -79,6 +82,8 @@ def search_ids(query, published_after):
                   videoEmbeddable="true", safeSearch="strict", videoCategoryId="17")
     if published_after:
         params["publishedAfter"] = published_after
+    if re.search(r"[\u0600-\u06FF]", query):
+        params["relevanceLanguage"] = "ar"
     data = call("search", **params)
     return [it["id"]["videoId"] for it in data.get("items", []) if it.get("id", {}).get("videoId")]
 
@@ -156,7 +161,8 @@ def main():
                 if after:
                     items = [i for i in items if i["published"] >= after]
                 items = [i for i in items if relevant(i, category)]
-                items.sort(key=score, reverse=True)
+                # Arabic commentary (Al Jazeera / beIN voices) first, then the rest by popularity.
+                items.sort(key=lambda i: (i["arabic"], score(i)), reverse=True)
                 top = []
                 for it in items[:10]:
                     it.pop("_text", None)
