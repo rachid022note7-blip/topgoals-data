@@ -75,24 +75,40 @@ EXCLUDE = re.compile(r"fifa\s?\d|efootball|pes\s?20|\bfc\s?2[4-9]\b|gameplay|rob
                      r"اسوأ|أسوأ|مضحك|أطفال|تمارين|حارس|تصديات", re.I)
 
 
+_rate_failures = 0
+
+
 def call(endpoint, **params):
-    global _key_index
+    global _key_index, _rate_failures
+    if _rate_failures >= 2:
+        raise RuntimeError(f"{endpoint} skipped: API keys are rate limited or out of quota")
     for attempt in range(6):
         params["key"] = KEYS[_key_index]
         url = API + endpoint + "?" + urllib.parse.urlencode(params)
         try:
             with urllib.request.urlopen(url, timeout=30) as resp:
-                return json.load(resp)
+                data = json.load(resp)
+            _rate_failures = 0
+            return data
         except urllib.error.HTTPError as exc:
             if exc.code == 403 and _key_index + 1 < len(KEYS):
                 _key_index += 1  # daily quota of this project used up: switch to the backup key
                 print("switching to backup API key", file=sys.stderr)
                 continue
-            if exc.code == 429 and attempt < 5:
-                time.sleep(20 * (attempt + 1))  # per-minute rate limit: back off and retry
+            if exc.code == 429 and _key_index + 1 < len(KEYS):
+                _key_index += 1
+                print("rate limited: switching to backup API key", file=sys.stderr)
                 continue
+            if exc.code == 429 and attempt < 2:
+                time.sleep(30 * (attempt + 1))  # per-minute rate limit: back off and retry
+                continue
+            if exc.code == 429:
+                _rate_failures += 1  # several failures in a row: stop wasting the run, keep old lists
+                raise RuntimeError(f"{endpoint} HTTP 429") from None
             if exc.code in (400, 403) or attempt == 5:
                 raise RuntimeError(f"{endpoint} HTTP {exc.code}") from None
+        except RuntimeError:
+            raise
         except Exception as exc:  # network blips
             if attempt == 3:
                 raise
