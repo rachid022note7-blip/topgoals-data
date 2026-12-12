@@ -19,7 +19,9 @@ import urllib.parse
 import urllib.request
 
 API = "https://www.googleapis.com/youtube/v3/"
-KEY = os.environ.get("YOUTUBE_API_KEY", "").strip()
+KEYS = [k for k in (os.environ.get("YOUTUBE_API_KEY", "").strip(), os.environ.get("YOUTUBE_API_KEY_2", "").strip())
+        if re.fullmatch(r"AIza[0-9A-Za-z_\-]{35}", k)]
+_key_index = 0
 
 QUERIES = {
     "goals": [
@@ -34,6 +36,26 @@ QUERIES = {
         "أجمل المراوغات والمهارات تعليق عربي",
         "best football skills dribbles",
     ],
+    "freekicks": [
+        "أجمل الضربات الحرة تعليق عربي",
+        "best free kick goals",
+    ],
+    "commentary": [
+        "جنون المعلقين العرب",
+        "أقوى صرخات المعلقين الشوالي دراجي",
+        "تعليق جنوني رؤوف خليف فارس عوض",
+    ],
+}
+
+# Canonical commentator names and the spellings that identify them.
+COMMENTATOR_NAMES = {
+    "عصام الشوالي": ["الشوالي", "عصام", "chaouali", "chawali"],
+    "حفيظ دراجي": ["دراجي", "حفيظ", "derradji", "draji"],
+    "رؤوف خليف": ["رؤوف خليف", "خليف", "khlif"],
+    "فارس عوض": ["فارس عوض", "fares awad"],
+    "علي محمد علي": ["علي محمد علي"],
+    "جواد بده": ["جواد بده"],
+    "يوسف سيف": ["يوسف سيف"],
 }
 
 PERIOD_DAYS = {"week": 7, "month": 31, "year": 365, "all": None}
@@ -45,6 +67,7 @@ COMMENTATORS = [
 ]
 ARABIC_COMMENTARY = re.compile(r"تعليق|المعلق|معلق|بصوت|" + "|".join(map(re.escape, COMMENTATORS)), re.I)
 FOOTBALL_GOALS = re.compile(r"هدف|أهداف|اهداف|جول|goal|golazo|\bgol\b|\bbut\b", re.I)
+FREEKICKS = re.compile(r"ضربة حرة|ضربات حرة|ضربه حره|free ?kick|tiro libre|coup franc|punizion", re.I)
 FOOTBALL_SKILLS = re.compile(r"مهار|مراوغ|skill|dribbl|trick|نيمار|ميسي|رونالدو|يامال|messi|neymar|ronaldo|yamal", re.I)
 EXCLUDE = re.compile(r"fifa\s?\d|efootball|pes\s?20|\bfc\s?2[4-9]\b|gameplay|roblox|minecraft|tutorial|"
                      r"how to|تعلم|شرح|بيس|فيفا|بلايستيشن|worst|fail|funny|useless|kids|children|reaction|training|"
@@ -53,14 +76,19 @@ EXCLUDE = re.compile(r"fifa\s?\d|efootball|pes\s?20|\bfc\s?2[4-9]\b|gameplay|rob
 
 
 def call(endpoint, **params):
-    params["key"] = KEY
-    url = API + endpoint + "?" + urllib.parse.urlencode(params)
-    for attempt in range(4):
+    global _key_index
+    for attempt in range(6):
+        params["key"] = KEYS[_key_index]
+        url = API + endpoint + "?" + urllib.parse.urlencode(params)
         try:
             with urllib.request.urlopen(url, timeout=30) as resp:
                 return json.load(resp)
         except urllib.error.HTTPError as exc:
-            if exc.code in (400, 403) or attempt == 3:
+            if exc.code == 403 and _key_index + 1 < len(KEYS):
+                _key_index += 1  # daily quota of this project used up: switch to the backup key
+                print("switching to backup API key", file=sys.stderr)
+                continue
+            if exc.code in (400, 403) or attempt == 5:
                 raise RuntimeError(f"{endpoint} HTTP {exc.code}") from None
         except Exception as exc:  # network blips
             if attempt == 3:
@@ -116,15 +144,32 @@ def build_item(v):
         "duration": iso_duration_seconds(v.get("contentDetails", {}).get("duration")),
         "thumb": best_thumb(v["id"]),
         "arabic": bool(ARABIC_COMMENTARY.search(text)),
+        "commentator": detect_commentator(text),
         "_text": text,
     }
+
+
+def detect_commentator(text):
+    low = text.lower()
+    for name, keys in COMMENTATOR_NAMES.items():
+        if any(k.lower() in low for k in keys):
+            return name
+    return None
 
 
 def relevant(item, category):
     if item["duration"] < 15 or EXCLUDE.search(item["_text"]):
         return False
-    pattern = FOOTBALL_GOALS if category == "goals" else FOOTBALL_SKILLS
-    return bool(pattern.search(item["_text"]))
+    t = item["_text"]
+    if category == "goals":
+        return bool(FOOTBALL_GOALS.search(t))
+    if category == "skills":
+        return bool(FOOTBALL_SKILLS.search(t))
+    if category == "freekicks":
+        return bool(FREEKICKS.search(t))
+    if category == "commentary":
+        return item["arabic"] and bool(FOOTBALL_GOALS.search(t) or FOOTBALL_SKILLS.search(t) or item["commentator"])
+    return False
 
 
 def score(item):
@@ -135,7 +180,7 @@ def score(item):
 
 
 def main():
-    if not re.fullmatch(r"AIza[0-9A-Za-z_\-]{35}", KEY):
+    if not KEYS:
         sys.exit("YOUTUBE_API_KEY missing or malformed")
     now = dt.datetime.now(dt.timezone.utc)
     result = {"updated": now.strftime("%Y-%m-%dT%H:%M:%SZ"), "source": "YouTube Data API v3", "categories": {}}
@@ -152,9 +197,13 @@ def main():
                 previous = json.load(f).get("categories", {})
         except Exception:
             previous = {}
+    only = [p for p in os.environ.get("RANK_PERIODS", "").split(",") if p]
     for category, queries in QUERIES.items():
         result["categories"][category] = {}
         for period, days in PERIOD_DAYS.items():
+            if only and period not in only:
+                result["categories"][category][period] = previous.get(category, {}).get(period, [])
+                continue
             after = (now - dt.timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ") if days else None
             try:
                 ids = []
@@ -170,9 +219,15 @@ def main():
                     items = [i for i in items if i["published"] >= after]
                 items = [i for i in items if relevant(i, category)]
                 items.sort(key=score, reverse=True)
+                old_ranks = {v["id"]: v.get("rank", i + 1) for i, v in enumerate(previous.get(category, {}).get(period, []))}
                 top = []
-                for it in items[:10]:
+                for i, it in enumerate(items[:10]):
                     it.pop("_text", None)
+                    it["rank"] = i + 1
+                    if it["id"] in old_ranks:
+                        it["prevRank"] = old_ranks[it["id"]]
+                    if not it.get("commentator"):
+                        it.pop("commentator", None)
                     top.append(it)
                 if len(top) < 3 and previous.get(category, {}).get(period):
                     top = previous[category][period]  # keep the last good list on a thin result

@@ -1,9 +1,14 @@
 name: Update Top Goals & Skills rankings
 on:
   schedule:
-    - cron: '17 3 * * *'
-    - cron: '17 15 * * *'
+    - cron: '31 8 * * *'    # full refresh: week, month, year, all time
+    - cron: '31 20 * * *'   # midday refresh of the weekly lists only (YouTube quota)
   workflow_dispatch:
+    inputs:
+      periods:
+        description: 'Comma list (week,month,year,all). Empty = all'
+        required: false
+        default: ''
 permissions:
   contents: write
 concurrency:
@@ -12,7 +17,7 @@ concurrency:
 jobs:
   rank:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -21,12 +26,14 @@ jobs:
       - name: Rank videos from YouTube Data API
         env:
           YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
+          YOUTUBE_API_KEY_2: ${{ secrets.YOUTUBE_API_KEY_2 }}
+          RANK_PERIODS: ${{ github.event_name == 'schedule' && github.event.schedule == '31 20 * * *' && 'week' || inputs.periods }}
         run: python scripts/rank.py
       - name: Validate and commit
         shell: bash
         run: |
           set -euo pipefail
-          python -c "import json; d=json.load(open('rankings.json')); assert set(d['categories'])=={'goals','skills'}; print(d['updated'])"
+          python -c "import json; d=json.load(open('rankings.json')); assert {'goals','skills'} <= set(d['categories']); print(d['updated'], sorted(d['categories']))"
           git config user.name 'topgoals-bot'
           git config user.email 'actions@users.noreply.github.com'
           git add rankings.json
