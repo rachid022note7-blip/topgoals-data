@@ -1,0 +1,15 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><title>receiver</title></head><body>
+<p id="s">ready</p>
+<script>
+window.addEventListener('message', async (e) => {
+  if (!e.data || !e.data.blob) return;
+  try {
+    const r = await fetch('http://127.0.0.1:47391/?name=' + encodeURIComponent(e.data.name), {method: 'POST', body: e.data.blob});
+    document.getElementById('s').textContent = 'saved ' + e.data.name + ' ' + r.status;
+    e.source.postMessage({ok: true, name: e.data.name}, '*');
+  } catch (err) {
+    document.getElementById('s').textContent = 'error ' + err;
+    e.source.postMessage({ok: false, err: String(err)}, '*');
+  }
+});
+</script></body></html>
