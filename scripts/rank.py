@@ -47,7 +47,7 @@ ARABIC_COMMENTARY = re.compile(r"تعليق|المعلق|معلق|بصوت|" + "
 FOOTBALL_GOALS = re.compile(r"هدف|أهداف|اهداف|جول|goal|golazo|\bgol\b|\bbut\b", re.I)
 FOOTBALL_SKILLS = re.compile(r"مهار|مراوغ|skill|dribbl|trick|نيمار|ميسي|رونالدو|يامال|messi|neymar|ronaldo|yamal", re.I)
 EXCLUDE = re.compile(r"fifa\s?\d|efootball|pes\s?20|\bfc\s?2[4-9]\b|gameplay|roblox|minecraft|tutorial|"
-                     r"how to|تعلم|شرح|بيس|فيفا|بلايستيشن|worst|fail|funny|kids|children|reaction|training|"
+                     r"how to|تعلم|شرح|بيس|فيفا|بلايستيشن|worst|fail|funny|useless|kids|children|reaction|training|"
                      r"goalkeeper|saves|freestyle|table tennis|ping pong|basketball|handball|futsal game|"
                      r"اسوأ|أسوأ|مضحك|أطفال|تمارين|حارس|تصديات", re.I)
 
@@ -129,7 +129,9 @@ def relevant(item, category):
 
 def score(item):
     s = item["views"] + 20 * item["likes"]
-    return s * 1.6 if item["arabic"] else s
+    # Strong boost for Arabic commentary (Al Jazeera / beIN voices), without letting
+    # a tiny upload outrank a world-famous clip.
+    return s * 10 if item["arabic"] else s
 
 
 def main():
@@ -161,8 +163,7 @@ def main():
                 if after:
                     items = [i for i in items if i["published"] >= after]
                 items = [i for i in items if relevant(i, category)]
-                # Arabic commentary (Al Jazeera / beIN voices) first, then the rest by popularity.
-                items.sort(key=lambda i: (i["arabic"], score(i)), reverse=True)
+                items.sort(key=score, reverse=True)
                 top = []
                 for it in items[:10]:
                     it.pop("_text", None)
