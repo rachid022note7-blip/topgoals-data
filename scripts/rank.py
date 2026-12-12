@@ -139,6 +139,12 @@ def main():
         sys.exit("YOUTUBE_API_KEY missing or malformed")
     now = dt.datetime.now(dt.timezone.utc)
     result = {"updated": now.strftime("%Y-%m-%dT%H:%M:%SZ"), "source": "YouTube Data API v3", "categories": {}}
+    # Raise minVersionCode in config.json to force every installed app below it to update.
+    try:
+        with open("config.json", encoding="utf-8") as f:
+            result["minVersionCode"] = int(json.load(f).get("minVersionCode", 0))
+    except Exception:
+        result["minVersionCode"] = 0
     previous = {}
     if os.path.exists("rankings.json"):
         try:
