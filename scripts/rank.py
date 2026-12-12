@@ -88,6 +88,9 @@ def call(endpoint, **params):
                 _key_index += 1  # daily quota of this project used up: switch to the backup key
                 print("switching to backup API key", file=sys.stderr)
                 continue
+            if exc.code == 429 and attempt < 5:
+                time.sleep(20 * (attempt + 1))  # per-minute rate limit: back off and retry
+                continue
             if exc.code in (400, 403) or attempt == 5:
                 raise RuntimeError(f"{endpoint} HTTP {exc.code}") from None
         except Exception as exc:  # network blips
@@ -113,6 +116,7 @@ def search_ids(query, published_after):
     if re.search(r"[\u0600-\u06FF]", query):
         params["relevanceLanguage"] = "ar"
     data = call("search", **params)
+    time.sleep(1.5)  # stay well under the per-minute rate limit
     return [it["id"]["videoId"] for it in data.get("items", []) if it.get("id", {}).get("videoId")]
 
 
@@ -157,8 +161,13 @@ def detect_commentator(text):
     return None
 
 
+# Official league / broadcaster channels usually block playback in third-party apps.
+BLOCKED_CHANNELS = re.compile(r"laliga|premier league|uefa|serie a|bundesliga|ligue 1|\bfifa\b|dazn|"
+                              r"espn|sky sports|tnt sports|canal\+|movistar|nbc sports|cbs sports", re.I)
+
+
 def relevant(item, category):
-    if item["duration"] < 15 or EXCLUDE.search(item["_text"]):
+    if item["duration"] < 15 or EXCLUDE.search(item["_text"]) or BLOCKED_CHANNELS.search(item["channel"]):
         return False
     t = item["_text"]
     if category == "goals":
