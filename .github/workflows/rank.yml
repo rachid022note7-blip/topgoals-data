@@ -1,0 +1,35 @@
+name: Update Top Goals & Skills rankings
+on:
+  schedule:
+    - cron: '17 3 * * *'
+    - cron: '17 15 * * *'
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: topgoals-rankings
+  cancel-in-progress: false
+jobs:
+  rank:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Rank videos from YouTube Data API
+        env:
+          YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
+        run: python scripts/rank.py
+      - name: Validate and commit
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -c "import json; d=json.load(open('rankings.json')); assert set(d['categories'])=={'goals','skills'}; print(d['updated'])"
+          git config user.name 'topgoals-bot'
+          git config user.email 'actions@users.noreply.github.com'
+          git add rankings.json
+          if git diff --cached --quiet; then echo 'No change'; exit 0; fi
+          git commit -m "Rankings $(date -u +%Y-%m-%dT%H:%MZ)"
+          git push
